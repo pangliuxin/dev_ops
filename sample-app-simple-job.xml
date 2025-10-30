@@ -1,0 +1,58 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<flow-definition plugin="workflow-job">
+  <actions/>
+  <description>DevOps Sample Application CI/CD Pipeline</description>
+  <keepDependencies>false</keepDependencies>
+  <properties/>
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps">
+    <script>pipeline {
+    agent any
+    
+    stages {
+        stage('Hello') {
+            steps {
+                echo 'Hello World - Sample App Pipeline'
+                echo 'This is a test pipeline for sample-app'
+            }
+        }
+        
+        stage('Checkout') {
+            steps {
+                echo 'Checking out code...'
+                // git 'http://gitlab-service.devops-gitlab.svc.cluster.local:8081/root/sample-app.git'
+            }
+        }
+        
+        stage('Build') {
+            steps {
+                echo 'Building application...'
+                // sh 'mvn clean compile'
+            }
+        }
+        
+        stage('Test') {
+            steps {
+                echo 'Running tests...'
+                // sh 'mvn test'
+            }
+        }
+        
+        stage('Deploy') {
+            steps {
+                echo 'Deploying application...'
+                // Deploy to Kubernetes
+            }
+        }
+    }
+    
+    post {
+        always {
+            echo 'Pipeline completed!'
+        }
+    }
+}</script>
+    <sandbox>true</sandbox>
+  </definition>
+  <triggers/>
+  <disabled>false</disabled>
+</flow-definition>

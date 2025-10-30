@@ -1,0 +1,29 @@
+# macOS
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
+
+# Logs & temp
+logs/
+*.log
+tmp/
+*.tmp
+*~
+
+# Secrets / local
+cookies.txt
+
+# Binaries
+jenkins-cli.jar
+*.zip
+
+# Vercel local
+.vercel/
+
+# Maven build output
+sample-app/target/
+
+# Node (if any future)
+node_modules/

@@ -1,0 +1,370 @@
+---
+# Jenkins ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jenkins-config
+  namespace: devops-jenkins
+data:
+  jenkins.yaml: |
+    jenkins:
+      systemMessage: "Jenkins configured automatically by JCasC"
+      numExecutors: 2
+      mode: NORMAL
+      scmCheckoutRetryCount: 3
+      
+      securityRealm:
+        local:
+          allowsSignup: false
+          users:
+          - id: "admin"
+            password: "admin"
+            
+      authorizationStrategy:
+        globalMatrix:
+          permissions:
+          - "Overall/Administer:admin"
+          - "Overall/Read:authenticated"
+          
+      remotingSecurity:
+        enabled: true
+        
+      clouds:
+      - kubernetes:
+          name: "kubernetes"
+          serverUrl: "https://kubernetes.default:443"
+          namespace: "devops-jenkins"
+          jenkinsUrl: "http://jenkins-service:8080"
+          jenkinsTunnel: "jenkins-agent-service:50000"
+          containerCapStr: "10"
+          maxRequestsPerHostStr: "32"
+          retentionTimeout: 5
+          connectTimeout: 10
+          readTimeout: 20
+          templates:
+          - name: "jenkins-agent"
+            namespace: "devops-jenkins"
+            label: "jenkins-agent"
+            containers:
+            - name: "jnlp"
+              image: "jenkins/inbound-agent:latest"
+              workingDir: "/home/jenkins/agent"
+              command: ""
+              args: ""
+              resourceRequestCpu: "100m"
+              resourceRequestMemory: "256Mi"
+              resourceLimitCpu: "500m"
+              resourceLimitMemory: "512Mi"
+              
+    unclassified:
+      location:
+        adminAddress: "admin@jenkins.local"
+        url: "http://jenkins.local"
+        
+      gitLabConnectionConfig:
+        connections:
+        - name: "gitlab"
+          url: "http://gitlab-service.devops-gitlab"
+          apiTokenId: "gitlab-api-token"
+          
+      sonarGlobalConfiguration:
+        installations:
+        - name: "sonarqube"
+          serverUrl: "http://sonarqube-service.devops-sonarqube:9000"
+          credentialsId: "sonarqube-token"
+          
+    tool:
+      git:
+        installations:
+        - name: "Default"
+          home: "/usr/bin/git"
+          
+      maven:
+        installations:
+        - name: "Maven-3.9"
+          properties:
+          - installSource:
+              installers:
+              - maven:
+                  id: "3.9.5"
+                  
+      jdk:
+        installations:
+        - name: "OpenJDK-11"
+          properties:
+          - installSource:
+              installers:
+              - jdkInstaller:
+                  id: "jdk-11.0.20+8"
+                  
+      dockerTool:
+        installations:
+        - name: "Docker"
+          properties:
+          - installSource:
+              installers:
+              - dockerInstaller:
+                  version: "latest"
+---
+# Jenkins Secret
+apiVersion: v1
+kind: Secret
+metadata:
+  name: jenkins-secret
+  namespace: devops-jenkins
+type: Opaque
+data:
+  # admin / admin
+  jenkins-admin-user: YWRtaW4=
+  jenkins-admin-password: YWRtaW4=
+  gitlab-api-token: Z2xwYXQtdG9rZW4tMTIz
+  sonarqube-token: c3FwXzEyMzQ1Njc4OTA=
+---
+# Jenkins PVC
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jenkins-home-pvc
+  namespace: devops-jenkins
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: fast-ssd
+  selector:
+    matchLabels:
+      app: jenkins
+      type: home
+  resources:
+    requests:
+      storage: 30Gi
+---
+# Jenkins Service Account
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jenkins
+  namespace: devops-jenkins
+---
+# Jenkins ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: jenkins
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["create", "delete", "get", "list", "patch", "update", "watch"]
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["create", "delete", "get", "list", "patch", "update", "watch"]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["secrets"]
+  verbs: ["get", "list", "create", "update", "delete"]
+- apiGroups: [""]
+  resources: ["configmaps"]
+  verbs: ["get", "list", "create", "update", "delete"]
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  verbs: ["create", "delete", "get", "list", "patch", "update", "watch"]
+- apiGroups: [""]
+  resources: ["services"]
+  verbs: ["create", "delete", "get", "list", "patch", "update", "watch"]
+---
+# Jenkins ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: jenkins
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: jenkins
+subjects:
+- kind: ServiceAccount
+  name: jenkins
+  namespace: devops-jenkins
+---
+# Jenkins Master Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: jenkins-service
+  namespace: devops-jenkins
+  labels:
+    app: jenkins
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 8082
+    targetPort: 8080
+    protocol: TCP
+  - name: agent
+    port: 50000
+    targetPort: 50000
+    protocol: TCP
+  selector:
+    app: jenkins
+---
+# Jenkins Agent Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: jenkins-agent-service
+  namespace: devops-jenkins
+  labels:
+    app: jenkins
+spec:
+  type: ClusterIP
+  ports:
+    - name: jnlp
+      port: 50000
+      targetPort: 50000
+      protocol: TCP
+  selector:
+    app: jenkins
+---
+# Jenkins Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jenkins
+  namespace: devops-jenkins
+  labels:
+    app: jenkins
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: jenkins
+  template:
+    metadata:
+      labels:
+        app: jenkins
+    spec:
+      serviceAccountName: jenkins
+      securityContext:
+        fsGroup: 1000
+        runAsUser: 1000
+      containers:
+      - name: jenkins
+        image: jenkins/jenkins:2.462.3-lts
+        securityContext:
+          runAsUser: 1000
+          runAsGroup: 1000
+        ports:
+        - containerPort: 8080
+        - containerPort: 50000
+        env:
+        - name: JAVA_OPTS
+          value: "-Djenkins.install.runSetupWizard=false -Xmx2g"
+        - name: CASC_JENKINS_CONFIG
+          value: "/var/jenkins_config/jenkins.yaml"
+        - name: JENKINS_ADMIN_ID
+          valueFrom:
+            secretKeyRef:
+              name: jenkins-secret
+              key: jenkins-admin-user
+        - name: JENKINS_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: jenkins-secret
+              key: jenkins-admin-password
+        volumeMounts:
+        - name: jenkins-home
+          mountPath: /var/jenkins_home
+        - name: jenkins-config
+          mountPath: /var/jenkins_config
+        - name: docker-sock
+          mountPath: /var/run/docker.sock
+        livenessProbe:
+          httpGet:
+            path: /login
+            port: 8080
+          initialDelaySeconds: 120
+          periodSeconds: 30
+          timeoutSeconds: 10
+          successThreshold: 1
+          failureThreshold: 5
+        readinessProbe:
+          httpGet:
+            path: /login
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 10
+          timeoutSeconds: 5
+          successThreshold: 1
+          failureThreshold: 3
+        resources:
+          requests:
+            memory: "2Gi"
+            cpu: "1000m"
+          limits:
+            memory: "4Gi"
+            cpu: "2000m"
+      volumes:
+      - name: jenkins-home
+        persistentVolumeClaim:
+          claimName: jenkins-home-pvc
+      - name: jenkins-config
+        configMap:
+          name: jenkins-config
+      - name: docker-sock
+        hostPath:
+          path: /var/run/docker.sock
+          type: Socket
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      initContainers:
+      - name: init-permissions
+        image: busybox:1.35
+        command: ['sh', '-c']
+        args:
+        - |
+          echo "Setting up Jenkins home directory permissions..."
+          mkdir -p /var/jenkins_home
+          mkdir -p /var/jenkins_home/.cache
+          chown -R 1000:1000 /var/jenkins_home
+          chmod -R 755 /var/jenkins_home
+        securityContext:
+          runAsUser: 0
+        volumeMounts:
+        - name: jenkins-home
+          mountPath: /var/jenkins_home
+      - name: init-jenkins
+        image: jenkins/jenkins:2.462.3-lts
+        securityContext:
+          runAsUser: 1000
+          runAsGroup: 1000
+          allowPrivilegeEscalation: false
+        command: ['sh', '-c']
+        args:
+        - |
+          echo "Installing Jenkins plugins..."
+          mkdir -p /var/jenkins_home/.cache
+          chmod 755 /var/jenkins_home/.cache
+          
+          # 设置插件下载超时和重试
+          export JENKINS_UC_DOWNLOAD_TIMEOUT=30
+          export JENKINS_UC_DOWNLOAD_RETRIES=2
+          
+          # 安装核心必要插件
+          jenkins-plugin-cli --plugins \
+            kubernetes \
+            workflow-aggregator \
+            git \
+            gitlab-plugin \
+            configuration-as-code \
+            --verbose --no-download || echo "Plugin installation completed with warnings"
+          
+          echo "Jenkins plugin installation finished"
+        volumeMounts:
+        - name: jenkins-home
+          mountPath: /var/jenkins_home

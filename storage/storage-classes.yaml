@@ -1,0 +1,36 @@
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: fast-ssd
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "false"
+provisioner: docker.io/hostpath
+parameters:
+  type: "ssd"
+volumeBindingMode: Immediate
+reclaimPolicy: Retain
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: standard-hdd
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: docker.io/hostpath
+parameters:
+  type: "hdd"
+volumeBindingMode: Immediate
+reclaimPolicy: Retain
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: high-iops
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "false"
+provisioner: docker.io/hostpath
+parameters:
+  type: "high-iops"
+volumeBindingMode: Immediate
+reclaimPolicy: Retain

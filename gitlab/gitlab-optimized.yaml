@@ -1,0 +1,245 @@
+---
+# GitLab ConfigMap - Optimized
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gitlab-config
+  namespace: devops-gitlab
+data:
+  gitlab.rb: |
+    external_url 'http://localhost:8081'
+    
+    # Database configuration
+    postgresql['enable'] = false
+    gitlab_rails['db_adapter'] = 'postgresql'
+    gitlab_rails['db_encoding'] = 'unicode'
+    gitlab_rails['db_host'] = 'postgresql-service'
+    gitlab_rails['db_port'] = 5432
+    gitlab_rails['db_database'] = 'gitlab'
+    gitlab_rails['db_username'] = 'postgres'
+    gitlab_rails['db_password'] = 'postgres123'
+    
+    # Redis configuration
+    redis['enable'] = false
+    gitlab_rails['redis_host'] = 'redis-service'
+    gitlab_rails['redis_port'] = 6379
+    
+    # GitLab configuration
+    gitlab_rails['gitlab_shell_ssh_port'] = 22
+    gitlab_rails['time_zone'] = 'Asia/Shanghai'
+    
+    # Email configuration (disabled for local development)
+    gitlab_rails['smtp_enable'] = false
+    
+    # Registry configuration
+    registry_external_url 'http://gitlab.local:5005'
+    gitlab_rails['registry_enabled'] = true
+    
+    # Monitoring - Disable all monitoring services for better performance
+    prometheus_monitoring['enable'] = false
+    alertmanager['enable'] = false
+    node_exporter['enable'] = false
+    redis_exporter['enable'] = false
+    postgres_exporter['enable'] = false
+    pgbouncer_exporter['enable'] = false
+    gitlab_exporter['enable'] = false
+    grafana['enable'] = false
+    
+    # Performance tuning - Optimized for local development
+    puma['worker_processes'] = 1
+    puma['min_threads'] = 1
+    puma['max_threads'] = 4
+    sidekiq['concurrency'] = 5
+    
+    # Reduce memory usage
+    gitlab_rails['env'] = {
+      'MALLOC_CONF' => 'dirty_decay_ms:1000,muzzy_decay_ms:1000'
+    }
+    
+    # Disable unused features for faster startup
+    gitlab_rails['usage_ping_enabled'] = false
+    gitlab_rails['sentry_enabled'] = false
+    gitlab_rails['gitlab_default_projects_features_builds'] = false
+    gitlab_rails['gitlab_default_projects_features_container_registry'] = false
+    
+    # Optimize database connections
+    gitlab_rails['db_pool'] = 5
+    
+    # Reduce log verbosity
+    logging['svlogd_size'] = 50 * 1024 * 1024 # 50MB
+    logging['svlogd_num'] = 3
+---
+# GitLab Secret
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gitlab-secret
+  namespace: devops-gitlab
+type: Opaque
+data:
+  # root / admin123
+  GITLAB_ROOT_PASSWORD: YWRtaW4xMjM=
+  GITLAB_SHARED_RUNNERS_REGISTRATION_TOKEN: cnVubmVyLXRva2VuLTEyMw==
+---
+# GitLab Data PVC - Keep existing size
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gitlab-data-pvc
+  namespace: devops-gitlab
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: fast-ssd
+  resources:
+    requests:
+      storage: 50Gi
+---
+# GitLab Config PVC - Keep existing size
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gitlab-config-pvc
+  namespace: devops-gitlab
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: fast-ssd
+  resources:
+    requests:
+      storage: 10Gi
+---
+# GitLab Logs PVC - Keep existing size
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gitlab-logs-pvc
+  namespace: devops-gitlab
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: standard-hdd
+  resources:
+    requests:
+      storage: 20Gi
+---
+# GitLab Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitlab-service
+  namespace: devops-gitlab
+  labels:
+    app: gitlab
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8081
+      targetPort: 8081
+      protocol: TCP
+    - name: ssh
+      port: 22
+      targetPort: 22
+      protocol: TCP
+    - name: registry
+      port: 5005
+      targetPort: 5005
+      protocol: TCP
+  selector:
+    app: gitlab
+---
+# GitLab Deployment - Optimized
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitlab
+  namespace: devops-gitlab
+  labels:
+    app: gitlab
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: gitlab
+  template:
+    metadata:
+      labels:
+        app: gitlab
+    spec:
+      hostname: gitlab
+      containers:
+      - name: gitlab
+        image: gitlab/gitlab-ce:16.5.0-ce.0
+        ports:
+        - containerPort: 80
+        - containerPort: 22
+        - containerPort: 443
+        - containerPort: 5005
+        env:
+        - name: GITLAB_OMNIBUS_CONFIG
+          valueFrom:
+            configMapKeyRef:
+              name: gitlab-config
+              key: gitlab.rb
+        - name: GITLAB_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: gitlab-secret
+              key: GITLAB_ROOT_PASSWORD
+        - name: GITLAB_SHARED_RUNNERS_REGISTRATION_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gitlab-secret
+              key: GITLAB_SHARED_RUNNERS_REGISTRATION_TOKEN
+        # Additional environment variables for optimization
+        - name: GITLAB_SKIP_UNMIGRATED_DATA_CHECK
+          value: "true"
+        - name: GITLAB_SKIP_TAIL_LOGS
+          value: "true"
+        volumeMounts:
+        - name: gitlab-data
+          mountPath: /var/opt/gitlab
+        - name: gitlab-config
+          mountPath: /etc/gitlab
+        - name: gitlab-logs
+          mountPath: /var/log/gitlab
+        # Optimized health checks - Increased initial delay for proper startup
+        livenessProbe:
+          httpGet:
+            path: /-/health
+            port: 8081
+          initialDelaySeconds: 900  # Increased to 900 seconds (15 minutes)
+          periodSeconds: 60
+          timeoutSeconds: 30
+          successThreshold: 1
+          failureThreshold: 10
+        readinessProbe:
+          httpGet:
+            path: /-/readiness
+            port: 8081
+          initialDelaySeconds: 600  # Increased to 600 seconds (10 minutes)
+          periodSeconds: 30
+          timeoutSeconds: 10
+          successThreshold: 1
+          failureThreshold: 20
+        # Optimized resource configuration - Increased memory for stability
+        resources:
+          requests:
+            memory: "2Gi"      # Increased for better stability
+            cpu: "500m"        # Keep CPU request low
+          limits:
+            memory: "4Gi"      # Increased memory limit for GitLab
+            cpu: "2000m"       # Increased CPU limit
+      volumes:
+      - name: gitlab-data
+        persistentVolumeClaim:
+          claimName: gitlab-data-pvc
+      - name: gitlab-config
+        persistentVolumeClaim:
+          claimName: gitlab-config-pvc
+      - name: gitlab-logs
+        persistentVolumeClaim:
+          claimName: gitlab-logs-pvc

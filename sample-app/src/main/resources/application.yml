@@ -1,0 +1,57 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /
+
+spring:
+  application:
+    name: sample-app
+  profiles:
+    active: default
+
+# Actuator configuration for health checks and metrics
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: always
+    metrics:
+      enabled: true
+    prometheus:
+      enabled: true
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+
+# Logging configuration
+logging:
+  level:
+    com.devops.sampleapp: INFO
+    org.springframework: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+
+# Application info
+info:
+  app:
+    name: DevOps Sample Application
+    description: Sample Java application for CI/CD demonstration
+    version: 1.0.0
+    encoding: UTF-8
+    java:
+      version: 17
+  build:
+    tool: Maven
+  ci-cd:
+    tools: GitLab, Jenkins, SonarQube, ArgoCD
+    monitoring: Prometheus, Grafana
+    platform: Kubernetes

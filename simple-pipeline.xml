@@ -1,0 +1,40 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<flow-definition plugin="workflow-job">
+  <actions/>
+  <description>Sample App Pipeline</description>
+  <keepDependencies>false</keepDependencies>
+  <properties/>
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps">
+    <script>pipeline {
+    agent any
+    stages {
+        stage('Checkout') {
+            steps {
+                git url: 'http://localhost:8081/root/sample-app.git', branch: 'master'
+            }
+        }
+        stage('Build') {
+            steps {
+                sh 'echo "Building application..."'
+                sh 'mvn clean compile'
+            }
+        }
+        stage('Test') {
+            steps {
+                sh 'echo "Running tests..."'
+                sh 'mvn test'
+            }
+        }
+        stage('Package') {
+            steps {
+                sh 'echo "Packaging application..."'
+                sh 'mvn package'
+            }
+        }
+    }
+}</script>
+    <sandbox>true</sandbox>
+  </definition>
+  <triggers/>
+  <disabled>false</disabled>
+</flow-definition>

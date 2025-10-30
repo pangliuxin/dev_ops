@@ -1,0 +1,146 @@
+pipeline {
+    agent any
+    
+    tools {
+        maven 'Maven-3.9.5'
+        jdk 'JDK-17'
+    }
+    
+    environment {
+        APP_NAME = 'sample-app'
+        DOCKER_REGISTRY = 'localhost:5000'
+        IMAGE_TAG = "${BUILD_NUMBER}"
+        KUBECONFIG = credentials('kubeconfig')
+        SONAR_TOKEN = credentials('sonar-token')
+        MAVEN_OPTS = '-Xmx1024m -Xms512m'
+    }
+    
+    stages {
+        stage('代码检出') {
+            steps {
+                echo '📥 检出代码...'
+                checkout scm
+                script {
+                    env.GIT_COMMIT = sh(returnStdout: true, script: 'git rev-parse HEAD').trim()
+                    env.GIT_BRANCH = sh(returnStdout: true, script: 'git rev-parse --abbrev-ref HEAD').trim()
+                }
+            }
+        }
+        
+        stage('编译构建') {
+            steps {
+                echo '🔨 编译Java项目...'
+                sh '''
+                    mvn clean compile -DskipTests
+                '''
+            }
+        }
+        
+        stage('代码质量检查') {
+            parallel {
+                stage('单元测试') {
+                    steps {
+                        echo '🧪 运行Java单元测试...'
+                        sh '''
+                            mvn test
+                        '''
+                        publishTestResults testResultsPattern: 'target/surefire-reports/*.xml'
+                        publishCoverage adapters: [jacocoAdapter('target/site/jacoco/jacoco.xml')], sourceFileResolver: sourceFiles('STORE_LAST_BUILD')
+                    }
+                }
+                
+                stage('SonarQube分析') {
+                    steps {
+                        echo '🔍 运行SonarQube Java代码分析...'
+                        withSonarQubeEnv('SonarQube') {
+                            sh '''
+                                mvn sonar:sonar \
+                                    -Dsonar.projectKey=${APP_NAME} \
+                                    -Dsonar.projectName=${APP_NAME} \
+                                    -Dsonar.projectVersion=${BUILD_NUMBER} \
+                                    -Dsonar.sources=src/main/java \
+                                    -Dsonar.tests=src/test/java \
+                                    -Dsonar.java.binaries=target/classes \
+                                    -Dsonar.java.test.binaries=target/test-classes \
+                                    -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
+                            '''
+                        }
+                    }
+                }
+            }
+        }
+        
+        stage('质量门检查') {
+            steps {
+                echo '🚪 等待SonarQube质量门结果...'
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+        
+        stage('构建Docker镜像') {
+            steps {
+                echo '🐳 构建Docker镜像...'
+                script {
+                    def image = docker.build("${DOCKER_REGISTRY}/${APP_NAME}:${IMAGE_TAG}", ".")
+                    docker.withRegistry("http://${DOCKER_REGISTRY}") {
+                        image.push()
+                        image.push("latest")
+                    }
+                }
+            }
+        }
+        
+        stage('安全扫描') {
+            steps {
+                echo '🔒 运行容器安全扫描...'
+                sh '''
+                    # 使用Trivy进行容器安全扫描
+                    docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+                        aquasec/trivy:latest image --exit-code 0 --severity HIGH,CRITICAL \
+                        ${DOCKER_REGISTRY}/${APP_NAME}:${IMAGE_TAG}
+                '''
+            }
+        }
+        
+        stage('更新部署清单') {
+            steps {
+                echo '📝 更新Kubernetes部署清单...'
+                sh '''
+                    # 更新镜像标签
+                    sed -i "s|image: sample-app:latest|image: ${DOCKER_REGISTRY}/${APP_NAME}:${IMAGE_TAG}|g" k8s/deployment.yaml
+                    sed -i "s|APP_VERSION.*|APP_VERSION\\n          value: \\"${BUILD_NUMBER}\\"|g" k8s/deployment.yaml
+                    
+                    # 提交更改到GitOps仓库
+                    git config user.email "jenkins@devops.local"
+                    git config user.name "Jenkins CI"
+                    git add k8s/deployment.yaml
+                    git commit -m "🚀 Deploy ${APP_NAME}:${IMAGE_TAG} - Build #${BUILD_NUMBER}"
+                    git push origin main
+                '''
+            }
+        }
+    }
+    
+    post {
+        always {
+            echo '🧹 清理工作空间...'
+            cleanWs()
+        }
+        success {
+            echo '✅ 流水线执行成功!'
+            slackSend(
+                color: 'good',
+                message: "✅ ${APP_NAME} 构建成功! 版本: ${IMAGE_TAG}"
+            )
+        }
+        failure {
+            echo '❌ 流水线执行失败!'
+            slackSend(
+                color: 'danger',
+                message: "❌ ${APP_NAME} 构建失败! 构建号: ${BUILD_NUMBER}"
+            )
+        }
+    }
+}

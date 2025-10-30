@@ -1,0 +1,48 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: devops-gitlab
+  labels:
+    name: devops-gitlab
+    app.kubernetes.io/name: gitlab
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: devops-jenkins
+  labels:
+    name: devops-jenkins
+    app.kubernetes.io/name: jenkins
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: devops-sonarqube
+  labels:
+    name: devops-sonarqube
+    app.kubernetes.io/name: sonarqube
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: devops-argocd
+  labels:
+    name: devops-argocd
+    app.kubernetes.io/name: argocd
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: devops-monitoring
+  labels:
+    name: devops-monitoring
+    app.kubernetes.io/name: monitoring
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: devops-storage
+  labels:
+    name: devops-storage
+    app.kubernetes.io/name: storage

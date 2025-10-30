@@ -1,0 +1,21 @@
+server:
+  port: 0  # Random port for testing
+
+spring:
+  application:
+    name: sample-app-test
+
+# Disable actuator endpoints for testing
+management:
+  endpoints:
+    enabled-by-default: false
+  endpoint:
+    health:
+      enabled: true
+
+# Test logging configuration
+logging:
+  level:
+    com.devops.sampleapp: DEBUG
+    org.springframework: WARN
+    org.springframework.web: DEBUG

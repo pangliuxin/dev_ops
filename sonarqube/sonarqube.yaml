@@ -1,0 +1,251 @@
+---
+# SonarQube ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sonarqube-config
+  namespace: devops-sonarqube
+data:
+  sonar.properties: |
+    # Database configuration
+    sonar.jdbc.username=postgres
+    sonar.jdbc.password=postgres123
+    sonar.jdbc.url=jdbc:postgresql://postgresql-service.devops-gitlab:5432/sonarqube
+    
+    # Web server configuration
+    sonar.web.host=0.0.0.0
+    sonar.web.port=9000
+    sonar.web.context=/
+    
+    # Elasticsearch configuration
+    sonar.search.host=0.0.0.0
+    sonar.search.port=9001
+    
+    # Compute Engine configuration
+    sonar.ce.workerCount=2
+    
+    # Security configuration
+    sonar.forceAuthentication=false
+    
+    # Performance tuning
+    sonar.web.javaOpts=-Xmx2g -Xms1g -XX:+HeapDumpOnOutOfMemoryError
+    sonar.ce.javaOpts=-Xmx2g -Xms1g -XX:+HeapDumpOnOutOfMemoryError
+    sonar.search.javaOpts=-Xmx1g -Xms1g -XX:MaxDirectMemorySize=256m -XX:+HeapDumpOnOutOfMemoryError
+---
+# SonarQube Secret
+apiVersion: v1
+kind: Secret
+metadata:
+  name: sonarqube-secret
+  namespace: devops-sonarqube
+type: Opaque
+data:
+  # admin / admin
+  sonar-admin-user: YWRtaW4=
+  sonar-admin-password: YWRtaW4=
+  sonar-db-username: cG9zdGdyZXM=
+  sonar-db-password: cG9zdGdyZXMxMjM=
+---
+# SonarQube Data PVC
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sonarqube-data-pvc
+  namespace: devops-sonarqube
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: fast-ssd
+  resources:
+    requests:
+      storage: 30Gi
+---
+# SonarQube Extensions PVC
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sonarqube-extensions-pvc
+  namespace: devops-sonarqube
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: fast-ssd
+  resources:
+    requests:
+      storage: 10Gi
+---
+# SonarQube Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: sonarqube-service
+  namespace: devops-sonarqube
+  labels:
+    app: sonarqube
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 9001
+    targetPort: 9000
+    protocol: TCP
+  selector:
+    app: sonarqube
+---
+# SonarQube Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sonarqube
+  namespace: devops-sonarqube
+  labels:
+    app: sonarqube
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sonarqube
+  template:
+    metadata:
+      labels:
+        app: sonarqube
+    spec:
+      securityContext:
+        fsGroup: 999
+      containers:
+      - name: sonarqube
+        image: sonarqube:10.3-community
+        securityContext:
+          runAsUser: 999
+          runAsGroup: 999
+        ports:
+        - containerPort: 9000
+        env:
+        - name: SONAR_JDBC_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: sonarqube-secret
+              key: sonar-db-username
+        - name: SONAR_JDBC_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: sonarqube-secret
+              key: sonar-db-password
+        - name: SONAR_JDBC_URL
+          value: "jdbc:postgresql://postgresql-service.devops-gitlab:5432/sonarqube"
+        volumeMounts:
+        - name: sonarqube-data
+          mountPath: /opt/sonarqube/data
+        - name: sonarqube-extensions
+          mountPath: /opt/sonarqube/extensions
+        - name: sonarqube-config
+          mountPath: /opt/sonarqube/conf
+        livenessProbe:
+          httpGet:
+            path: /api/system/status
+            port: 9000
+          initialDelaySeconds: 300
+          periodSeconds: 30
+          timeoutSeconds: 10
+          successThreshold: 1
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /api/system/status
+            port: 9000
+          initialDelaySeconds: 120
+          periodSeconds: 10
+          timeoutSeconds: 5
+          successThreshold: 1
+          failureThreshold: 3
+        resources:
+          requests:
+            memory: "2Gi"
+            cpu: "1000m"
+          limits:
+            memory: "4Gi"
+            cpu: "2000m"
+      volumes:
+      - name: sonarqube-data
+        persistentVolumeClaim:
+          claimName: sonarqube-data-pvc
+      - name: sonarqube-extensions
+        persistentVolumeClaim:
+          claimName: sonarqube-extensions-pvc
+      - name: sonarqube-config
+        configMap:
+          name: sonarqube-config
+      initContainers:
+      - name: init-permissions
+        image: busybox:1.35
+        command: ['sh', '-c']
+        args:
+        - |
+          echo 'Setting up SonarQube directory permissions...'
+          mkdir -p /opt/sonarqube/data
+          mkdir -p /opt/sonarqube/extensions
+          mkdir -p /opt/sonarqube/logs
+          chown -R 999:999 /opt/sonarqube/data
+          chown -R 999:999 /opt/sonarqube/extensions
+          chown -R 999:999 /opt/sonarqube/logs
+          chmod -R 755 /opt/sonarqube/data
+          chmod -R 755 /opt/sonarqube/extensions
+          chmod -R 755 /opt/sonarqube/logs
+        securityContext:
+          runAsUser: 0
+        volumeMounts:
+        - name: sonarqube-data
+          mountPath: /opt/sonarqube/data
+        - name: sonarqube-extensions
+          mountPath: /opt/sonarqube/extensions
+      - name: init-sysctl
+        image: busybox:1.35
+        command: ['sh', '-c']
+        args:
+        - |
+          echo 'Configuring system parameters for SonarQube...'
+          sysctl -w vm.max_map_count=524288
+          sysctl -w fs.file-max=131072
+        securityContext:
+          privileged: true
+      - name: init-db
+        image: postgres:15
+        command: ['sh', '-c']
+        args:
+        - |
+          echo 'Waiting for PostgreSQL to be ready...'
+          until pg_isready -h postgresql-service.devops-gitlab -p 5432 -U postgres; do
+            echo 'Waiting for database...'
+            sleep 2
+          done
+          echo 'Creating SonarQube database if not exists...'
+          PGPASSWORD=postgres123 psql -h postgresql-service.devops-gitlab -U postgres -tc "SELECT 1 FROM pg_database WHERE datname = 'sonarqube'" | grep -q 1 || PGPASSWORD=postgres123 psql -h postgresql-service.devops-gitlab -U postgres -c "CREATE DATABASE sonarqube"
+---
+# SonarQube HPA (Horizontal Pod Autoscaler)
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: sonarqube-hpa
+  namespace: devops-sonarqube
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: sonarqube
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80

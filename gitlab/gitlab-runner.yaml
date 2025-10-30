@@ -1,0 +1,174 @@
+---
+# GitLab Runner ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gitlab-runner-config
+  namespace: devops-gitlab
+data:
+  config.toml: |
+    concurrent = 4
+    check_interval = 3
+    log_level = "info"
+    
+    [session_server]
+      session_timeout = 1800
+    
+    [[runners]]
+      name = "gitlab-runner-kubernetes"
+      url = "http://gitlab-service.devops-gitlab.svc.cluster.local:8081"
+      token = "runner-token-123"
+      executor = "kubernetes"
+      [runners.kubernetes]
+        host = ""
+        namespace = "devops-gitlab"
+        privileged = true
+        image = "docker:20.10.16-dind"
+        [[runners.kubernetes.volumes.empty_dir]]
+          name = "docker-certs"
+          mount_path = "/certs/client"
+          medium = "Memory"
+        [[runners.kubernetes.volumes.host_path]]
+          name = "docker-sock"
+          mount_path = "/var/run/docker.sock"
+          host_path = "/var/run/docker.sock"
+---
+# GitLab Runner Service Account
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gitlab-runner
+  namespace: devops-gitlab
+---
+# GitLab Runner ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gitlab-runner
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["list", "get", "watch", "create", "delete"]
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["create"]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["secrets"]
+  verbs: ["list", "get", "watch", "create", "delete"]
+- apiGroups: [""]
+  resources: ["configmaps"]
+  verbs: ["list", "get", "watch", "create", "delete"]
+---
+# GitLab Runner ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gitlab-runner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: gitlab-runner
+subjects:
+- kind: ServiceAccount
+  name: gitlab-runner
+  namespace: devops-gitlab
+---
+# GitLab Runner Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitlab-runner
+  namespace: devops-gitlab
+  labels:
+    app: gitlab-runner
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: gitlab-runner
+  template:
+    metadata:
+      labels:
+        app: gitlab-runner
+    spec:
+      serviceAccountName: gitlab-runner
+      initContainers:
+      - name: setup-config
+        image: busybox:1.35
+        command:
+        - /bin/sh
+        - -c
+        - |
+          cp /tmp/config/config.toml /etc/gitlab-runner/config.toml
+          echo "r_fM5VpgOYLbTa" > /etc/gitlab-runner/.runner_system_id
+          chmod 644 /etc/gitlab-runner/.runner_system_id
+          echo "Configuration and System ID file created successfully"
+        volumeMounts:
+        - name: config
+          mountPath: /etc/gitlab-runner
+        - name: config-template
+          mountPath: /tmp/config
+      containers:
+      - name: gitlab-runner
+        image: gitlab/gitlab-runner:v16.5.0
+        env:
+        - name: CI_SERVER_URL
+          value: "http://gitlab-service.devops-gitlab.svc.cluster.local:8081"
+        - name: REGISTRATION_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gitlab-secret
+              key: GITLAB_SHARED_RUNNERS_REGISTRATION_TOKEN
+        - name: RUNNER_EXECUTOR
+          value: "kubernetes"
+        - name: KUBERNETES_NAMESPACE
+          value: "devops-gitlab"
+        - name: KUBERNETES_PRIVILEGED
+          value: "true"
+        volumeMounts:
+        - name: config
+          mountPath: /etc/gitlab-runner
+        - name: docker-sock
+          mountPath: /var/run/docker.sock
+        livenessProbe:
+          exec:
+            command:
+            - /bin/bash
+            - -c
+            - ps aux | grep '[g]itlab-runner'
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+          successThreshold: 1
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+            - /bin/bash
+            - -c
+            - gitlab-runner verify
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          successThreshold: 1
+          failureThreshold: 3
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+      volumes:
+      - name: config
+        emptyDir: {}
+      - name: config-template
+        configMap:
+          name: gitlab-runner-config
+      - name: docker-sock
+        hostPath:
+          path: /var/run/docker.sock
+          type: Socket
